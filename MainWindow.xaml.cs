@@ -22,7 +22,8 @@ public partial class MainWindow : Window
     {
         (MonitorSource.Claude, "Claude", "Claude"),
         (MonitorSource.Codex, "Codex", "Codex"),
-        (MonitorSource.Copilot, "Copilot", "GitHub Copilot")
+        (MonitorSource.Copilot, "Copilot", "GitHub Copilot"),
+        (MonitorSource.Antigravity, UsageSources.AntigravityProvider, "Antigravity")
     };
     private static readonly string SettingsDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AiUsageWidget");
     private readonly string positionFile = Path.Combine(SettingsDirectory, "window.json");
@@ -30,11 +31,15 @@ public partial class MainWindow : Window
     private readonly Forms.NotifyIcon tray;
     private readonly System.Drawing.Icon trayIcon;
     private readonly Forms.ToolStripMenuItem refreshMenuItem;
+    private readonly Forms.ToolStripMenuItem antigravityRefreshMenuItem;
     private readonly Forms.ToolStripMenuItem claudeDiagnosticMenuItem;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private readonly DispatcherTimer antigravityDisplayTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     private readonly Dictionary<MonitorSource, Usage> readings = new();
     private readonly Dictionary<MonitorSource, CancellationTokenSource> requests = new();
     private SourceSettings sourceSettings;
+    private Usage? antigravity;
+    private CancellationTokenSource? antigravityQuery;
     private bool exiting, loaded;
     private record WindowPosition(double Left, double Top);
 
@@ -48,6 +53,8 @@ public partial class MainWindow : Window
         menu.Items.Add("顯示／隱藏", null, (_, _) => ToggleWindow());
         refreshMenuItem = new Forms.ToolStripMenuItem("立即更新", null, async (_, _) => await Refresh());
         menu.Items.Add(refreshMenuItem);
+        antigravityRefreshMenuItem = new Forms.ToolStripMenuItem("更新 Antigravity 額度", null, async (_, _) => await RefreshAntigravity());
+        menu.Items.Add(antigravityRefreshMenuItem);
         var sourceMenu = new Forms.ToolStripMenuItem("監控來源");
         foreach (var (source, _, label) in Sources)
         {
@@ -70,6 +77,7 @@ public partial class MainWindow : Window
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ToggleWindow(); };
         timer.Tick += async (_, _) => await Refresh();
+        antigravityDisplayTimer.Tick += (_, _) => { Render(); UpdateAntigravityDisplayTimer(); };
         UpdateSourceControls();
         Render();
     }
@@ -79,6 +87,7 @@ public partial class MainWindow : Window
         if (loaded) return;
         RestorePosition();
         loaded = true;
+        CardScroll.MaxHeight = Math.Max(120, SystemParameters.WorkArea.Height - 70);
         UpdateSourceControls();
         await Refresh();
     }
@@ -99,24 +108,37 @@ public partial class MainWindow : Window
         {
             readings.Remove(source);
             if (requests.TryGetValue(source, out var request)) request.Cancel();
+            if (source == MonitorSource.Antigravity)
+            {
+                antigravity = null;
+                antigravityQuery?.Cancel();
+            }
         }
         UpdateSourceControls();
         Render();
-        if (enabled) await RefreshSource(source);
+        if (enabled && source != MonitorSource.Antigravity) await RefreshSource(source);
     }
 
     private void UpdateSourceControls()
     {
-        RefreshButton.IsEnabled = refreshMenuItem.Enabled = sourceSettings.AnyEnabled;
+        RefreshButton.IsEnabled = refreshMenuItem.Enabled = sourceSettings.AnyAutomaticEnabled;
+        antigravityRefreshMenuItem.Available = sourceSettings.Antigravity;
+        antigravityRefreshMenuItem.Enabled = sourceSettings.Antigravity && antigravityQuery is null;
         claudeDiagnosticMenuItem.Enabled = sourceSettings.Claude;
-        timer.IsEnabled = loaded && sourceSettings.AnyEnabled;
+        timer.IsEnabled = loaded && sourceSettings.AnyAutomaticEnabled;
+        UpdateAntigravityDisplayTimer();
     }
+
+    private void UpdateAntigravityDisplayTimer() =>
+        antigravityDisplayTimer.IsEnabled = loaded && sourceSettings.Antigravity && !sourceSettings.AnyAutomaticEnabled &&
+            antigravity?.Limits.Any(limit => limit.Reset > DateTimeOffset.UtcNow) == true;
 
     private Task Refresh()
     {
-        if (exiting || !sourceSettings.AnyEnabled) return Task.CompletedTask;
+        if (exiting || !sourceSettings.AnyAutomaticEnabled) return Task.CompletedTask;
         Render();
-        return Task.WhenAll(Sources.Select(source => RefreshSource(source.Source)));
+        return Task.WhenAll(Sources.Where(source => source.Source != MonitorSource.Antigravity)
+            .Select(source => RefreshSource(source.Source)));
     }
 
     private async Task RefreshSource(MonitorSource source)
@@ -164,6 +186,8 @@ public partial class MainWindow : Window
     {
         exiting = true;
         timer.Stop();
+        antigravityDisplayTimer.Stop();
+        antigravityQuery?.Cancel();
         foreach (var request in requests.Values.ToArray()) request.Cancel();
         SavePosition();
         tray.Visible = false;
@@ -176,15 +200,45 @@ public partial class MainWindow : Window
     {
         Cards.Children.Clear();
         if (!sourceSettings.AnyEnabled)
-        {
             Cards.Children.Add(new TextBlock { Text = "尚未選擇監控來源", Margin = new Thickness(4, 0, 4, 6), Foreground = Brush("#9AA3AD") });
-            return;
-        }
         foreach (var (source, name, _) in Sources)
         {
             if (!sourceSettings.IsEnabled(source)) continue;
+            if (source == MonitorSource.Antigravity)
+            {
+                Cards.Children.Add(Card(antigravity ?? new Usage(name, null, Array.Empty<Limit>(), null, "等待手動更新"), waiting: false));
+                continue;
+            }
             var hasReading = readings.TryGetValue(source, out var usage);
             Cards.Children.Add(Card(usage ?? new Usage(name, null, Array.Empty<Limit>(), null, null), waiting: !hasReading));
+        }
+    }
+
+    private async Task RefreshAntigravity()
+    {
+        if (exiting || !sourceSettings.Antigravity || antigravityQuery is not null) return;
+        using var request = new CancellationTokenSource();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        antigravityQuery = request;
+        UpdateSourceControls();
+        Render();
+        try
+        {
+            var result = await UsageSources.Antigravity(timeout.Token);
+            if (request.IsCancellationRequested) return;
+            antigravity = result.Observed is null && antigravity is { Observed: not null }
+                ? antigravity with { Note = result.Note, Stale = true }
+                : result;
+        }
+        finally
+        {
+            antigravityQuery = null;
+            if (!exiting)
+            {
+                UpdateSourceControls();
+                Render();
+            }
         }
     }
     private Border Card(Usage u, bool waiting)
@@ -192,6 +246,20 @@ public partial class MainWindow : Window
         var card = new Border { Background = Brush("#181B21"), BorderBrush = Brush("#262A33"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(10,8,10,6), Margin = new Thickness(0,0,0,6) };
         var content = new StackPanel(); card.Child = content;
         var heading = new DockPanel { LastChildFill = false, Margin = new Thickness(0,0,0,5) };
+        var isAntigravity = u.Provider == UsageSources.AntigravityProvider;
+        if (isAntigravity)
+        {
+            var refresh = new Button
+            {
+                Content = "↻", FontSize = 16, Width = 26, Height = 22,
+                ToolTip = "更新 Antigravity 額度", IsEnabled = antigravityQuery is null,
+                Style = (Style)FindResource("IconButton")
+            };
+            System.Windows.Automation.AutomationProperties.SetName(refresh, "更新 Antigravity 額度");
+            refresh.Click += async (_, _) => await RefreshAntigravity();
+            DockPanel.SetDock(refresh, Dock.Right);
+            heading.Children.Add(refresh);
+        }
         heading.Children.Add(new TextBlock { Text = u.Provider, FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var plan = u.Provider == "Claude" ? "Team" : u.Plan;
         if (!string.IsNullOrWhiteSpace(plan))
@@ -207,7 +275,7 @@ public partial class MainWindow : Window
             var row = new StackPanel { Margin = new Thickness(0,0,0,5), Opacity = u.Stale ? .5 : 1 };
             var rowHead = new Grid { Margin = new Thickness(0,0,0,5) };
             rowHead.ColumnDefinitions.Add(new ColumnDefinition()); rowHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            rowHead.Children.Add(new TextBlock { Text = limit.Label });
+            rowHead.Children.Add(new TextBlock { Text = limit.Label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,4,0) });
             var expired = limit.Reset is { } reset && reset <= DateTimeOffset.UtcNow;
             var remaining = new TextBlock { Text = expired ? "待更新" : $"剩餘 {Math.Max(0,100-limit.Used):0}%", FontWeight = FontWeights.SemiBold };
             Grid.SetColumn(remaining, 1); rowHead.Children.Add(remaining); row.Children.Add(rowHead);
@@ -216,7 +284,17 @@ public partial class MainWindow : Window
             row.Children.Add(new TextBlock { Text = ResetText(limit.Reset), FontSize = 12, Foreground = Brush("#9AA3AD"), Margin = new Thickness(0,4,0,0) });
             content.Children.Add(row);
         }
-        if (u.Limits.Count == 0) content.Children.Add(new TextBlock { Text = waiting ? "等待查詢…" : u.Observed is not null ? "沒有額度上限或資料" : "尚未連接", FontSize = 12, Foreground = Brush("#9AA3AD") });
+        if (isAntigravity)
+        {
+            var status = antigravityQuery is not null ? "查詢中…" : u.Note;
+            if (u.Observed is { } observed)
+            {
+                var updated = $"上次更新 {observed.ToLocalTime():M/d HH:mm}";
+                status = status is null ? updated : $"{status}\n{updated}";
+            }
+            content.Children.Add(new TextBlock { Text = status, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush(u.Stale ? "#E3A008" : "#9AA3AD") });
+        }
+        else if (u.Limits.Count == 0) content.Children.Add(new TextBlock { Text = waiting ? "等待查詢…" : u.Observed is not null ? "沒有額度上限或資料" : "尚未連接", FontSize = 12, Foreground = Brush("#9AA3AD") });
         else if (u.Stale) content.Children.Add(new TextBlock { Text = "資料可能已過期", FontSize = 12, Foreground = Brush("#E3A008") });
         return card;
     }

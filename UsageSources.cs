@@ -15,6 +15,139 @@ internal record Usage(string Provider, string? Plan, IReadOnlyList<Limit> Limits
 
 internal static class UsageSources
 {
+    internal const string AntigravityProvider = "Antigravity";
+
+    public static async Task<Usage> Antigravity(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var localBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin");
+            var pathEntries = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
+            var executable = pathEntries.Append(localBin)
+                .Select(directory => directory.Trim().Trim('"'))
+                .Where(Path.IsPathFullyQualified)
+                .Select(directory => Path.Combine(directory, "agy.exe"))
+                .FirstOrDefault(File.Exists);
+            if (executable is null)
+                return Missing(AntigravityProvider, "請安裝官方 Antigravity CLI（agy），並先登入 Google 帳號。");
+
+            // Older releases may send /usage to the model as a prompt.
+            var version = await RunAntigravity(executable, cancellationToken, "--version");
+            if (version.ExitCode != 0 || !Version.TryParse(version.Output.Trim(), out var installed) || installed < new Version(1, 1, 11))
+                return Missing(AntigravityProvider, "請安裝 Antigravity CLI 1.1.11 或更新版本。");
+
+            var result = await RunAntigravity(executable, cancellationToken,
+                "-p", "/usage", "--output-format", "json");
+            if (result.Error.Contains("Authentication required", StringComparison.OrdinalIgnoreCase) ||
+                result.Output.Contains("Authentication required", StringComparison.OrdinalIgnoreCase))
+                return Missing(AntigravityProvider, "請先在 Antigravity CLI 登入 Google 帳號。");
+            return result.ExitCode == 0 ? ParseAntigravity(result.Output, DateTimeOffset.UtcNow) :
+                Missing(AntigravityProvider, "查詢失敗，請在 Antigravity CLI 確認登入與額度狀態。");
+        }
+        catch (OperationCanceledException)
+        {
+            return Missing(AntigravityProvider, "查詢逾時，請在 Antigravity CLI 確認登入狀態。");
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return Missing(AntigravityProvider, "無法執行 Antigravity CLI 的額度查詢。");
+        }
+    }
+
+    private static async Task<(int ExitCode, string Output, string Error)> RunAntigravity(
+        string executable, CancellationToken cancellationToken, params string[] arguments)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = Path.GetTempPath(),
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8
+        };
+        startInfo.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
+        foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
+
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("agy did not start.");
+        try
+        {
+            process.StandardInput.Close();
+            var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var error = process.StandardError.ReadToEndAsync(cancellationToken);
+            await Task.WhenAll(output, error, process.WaitForExitAsync(cancellationToken));
+            return (process.ExitCode, await output, await error);
+        }
+        finally
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        }
+    }
+
+    internal static Usage ParseAntigravity(string output, DateTimeOffset observed)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(output);
+            var root = document.RootElement;
+            var command = AntigravityProperty(root, "command");
+            var groups = AntigravityProperty(AntigravityProperty(command, "data"), "groups");
+            if (AntigravityText(root, "status") != "SUCCESS" || AntigravityText(command, "name") != "usage" ||
+                groups.ValueKind != JsonValueKind.Array)
+                return Missing(AntigravityProvider, "Antigravity CLI 未回傳可讀取的額度。");
+
+            var limits = new List<Limit>();
+            foreach (var group in groups.EnumerateArray())
+            {
+                var buckets = AntigravityProperty(group, "buckets");
+                if (buckets.ValueKind != JsonValueKind.Array) continue;
+                var groupName = AntigravityText(group, "name") switch
+                {
+                    "Gemini Models" => "Gemini",
+                    "Claude and GPT models" => "Claude / GPT",
+                    { Length: > 0 } name => name,
+                    _ => "模型額度"
+                };
+                foreach (var bucket in buckets.EnumerateArray())
+                {
+                    var fraction = AntigravityProperty(bucket, "remaining_fraction");
+                    if (AntigravityProperty(bucket, "disabled").ValueKind == JsonValueKind.True ||
+                        AntigravityProperty(bucket, "enabled").ValueKind == JsonValueKind.False ||
+                        fraction.ValueKind != JsonValueKind.Number || !fraction.TryGetDouble(out var remaining) ||
+                        !double.IsFinite(remaining) || remaining < 0 || remaining > 1)
+                        continue;
+
+                    var label = AntigravityText(bucket, "window") switch
+                    {
+                        "weekly" => "本週",
+                        "five-hour" or "five_hour" or "5h" => "5 小時",
+                        _ => AntigravityText(bucket, "name")
+                    };
+                    var resetTime = AntigravityProperty(bucket, "reset_time");
+                    DateTimeOffset? reset = resetTime.ValueKind == JsonValueKind.String &&
+                        resetTime.TryGetDateTimeOffset(out var value) && value > DateTimeOffset.UnixEpoch ? value : null;
+                    limits.Add(new(string.IsNullOrWhiteSpace(label) ? groupName : $"{groupName} · {label}", (1 - remaining) * 100, reset));
+                }
+            }
+            return limits.Count > 0 ? new(AntigravityProvider, null, limits, observed, null) :
+                Missing(AntigravityProvider, "Antigravity 未提供可顯示的訂閱額度。");
+        }
+        catch (JsonException)
+        {
+            return Missing(AntigravityProvider, "Antigravity CLI 回傳的額度格式無法讀取。");
+        }
+    }
+
+    private static JsonElement AntigravityProperty(JsonElement element, string key) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(key, out var value) ? value : default;
+
+    private static string? AntigravityText(JsonElement element, string key) =>
+        AntigravityProperty(element, key) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
     public static Usage Claude(string? configRoot = null, string? localRoot = null)
     {
         var root = configRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);

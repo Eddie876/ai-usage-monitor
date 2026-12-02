@@ -7,7 +7,9 @@
         <Button Grid.Column="1" x:Name="RefreshButton" Style="{StaticResource IconButton}" Content="↻" FontSize="19" Click="OnRefresh" Margin="0,0,4,0"/>
         <Button Grid.Column="2" Style="{StaticResource IconButton}" Content="×" FontSize="19" Click="OnHide"/>
       </Grid>
-      <StackPanel x:Name="Cards" Margin="8,2,8,8"/>
+      <ScrollViewer x:Name="CardScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="Cards" Margin="8,2,8,8"/>
+      </ScrollViewer>
     </DockPanel>
   </Border>
 </Window>

@@ -10,7 +10,10 @@ try
     var settings = new SourceSettings().WithEnabled(MonitorSource.Claude, false).WithEnabled(MonitorSource.Copilot, false);
     if (!settings.TrySave(settingsFile) || SourceSettings.Load(settingsFile) != settings)
         throw new Exception("A subset of enabled sources must persist.");
-    var paused = settings.WithEnabled(MonitorSource.Codex, false);
+    var manualOnly = settings.WithEnabled(MonitorSource.Codex, false);
+    if (!manualOnly.AnyEnabled || manualOnly.AnyAutomaticEnabled || !manualOnly.IsEnabled(MonitorSource.Antigravity))
+        throw new Exception("Antigravity alone must keep the manual source enabled without activating automatic monitoring.");
+    var paused = manualOnly.WithEnabled(MonitorSource.Antigravity, false);
     if (paused.AnyEnabled || !paused.TrySave(settingsFile) || SourceSettings.Load(settingsFile) != paused)
         throw new Exception("Disabling all sources must persist when replacing settings.");
     File.WriteAllText(settingsFile, "{\"claude\":false,\"copilot\":\"false\",\"other\":false}");
@@ -52,6 +55,30 @@ try
     if (!UsageSources.Copilot(local).Stale) throw new Exception("Old Copilot reading must be stale.");
     File.WriteAllText(bridge, "{\"version\":1,\"account\":\"example\",\"observedAt\":\"" + DateTimeOffset.UtcNow.ToString("O") + "\",\"usedPercent\":-1}");
     if (UsageSources.Copilot(local).Limits.Count != 0) throw new Exception("Invalid percentage must be rejected.");
+    var quotaTime = DateTimeOffset.Parse("2026-12-02T00:00:00Z");
+    var antigravity = UsageSources.ParseAntigravity("""
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+          {"name":"Gemini Models","buckets":[
+            {"window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-08T00:00:00Z"},
+            {"window":"5h","remaining_fraction":0,"reset_time":"1970-01-01T00:00:00Z"},
+            {"window":"weekly","remaining_fraction":1,"disabled":true}
+          ]},
+          {"name":"Claude and GPT models","buckets":[
+            {"window":"weekly","remaining_fraction":1},
+            {"window":"5h","remaining_fraction":1.1},
+            {"window":"5h"}
+          ]}
+        ]}}}
+        """, quotaTime);
+    if (antigravity.Observed != quotaTime || !antigravity.Limits.SequenceEqual(new Limit[]
+    {
+        new("Gemini · 本週", 25, DateTimeOffset.Parse("2026-12-08T00:00:00Z")),
+        new("Gemini · 5 小時", 100, null),
+        new("Claude / GPT · 本週", 0, null)
+    })) throw new Exception("Antigravity must report valid quota buckets with their own reset times.");
+    if (UsageSources.ParseAntigravity("""{"status":"SUCCESS","usage":{"total_tokens":12}}""", quotaTime).Observed is not null ||
+        UsageSources.ParseAntigravity("invalid output", quotaTime).Observed is not null)
+        throw new Exception("Antigravity must reject model responses and malformed reports.");
     var account = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     var org = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     var other = "cccccccc-cccc-cccc-cccc-cccccccccccc";
@@ -109,6 +136,6 @@ try
         """);
     if (!ClaudeLive.ParseWindows(unusedFable.RootElement).SequenceEqual(new Limit[] { new("Fable 本週", 0, null) }))
         throw new Exception("A valid zero-usage Fable window should still appear when there is no session limit.");
-    Console.WriteLine("Source settings, Claude, and Copilot checks passed.");
+    Console.WriteLine("Source settings, Claude, Copilot, and Antigravity checks passed.");
 }
 finally { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); }
