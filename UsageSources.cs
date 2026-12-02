@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace AiUsageWidget;
 
-internal record Limit(string Label, double Used, DateTimeOffset? Reset);
+internal record Limit(string Label, double Used, DateTimeOffset? Reset, QuotaGroup Group = QuotaGroup.Default);
 internal record Usage(string Provider, string? Plan, IReadOnlyList<Limit> Limits, DateTimeOffset? Observed, string? Note, bool Stale = false);
 
 internal static class UsageSources
@@ -105,11 +105,13 @@ internal static class UsageSources
             {
                 var buckets = AntigravityProperty(group, "buckets");
                 if (buckets.ValueKind != JsonValueKind.Array) continue;
-                var groupName = AntigravityText(group, "name") switch
+                var name = AntigravityText(group, "name");
+                var quotaGroup = name == "Claude and GPT models" ? QuotaGroup.AntigravityClaudeGpt : QuotaGroup.Default;
+                var groupName = name switch
                 {
                     "Gemini Models" => "Gemini",
                     "Claude and GPT models" => "Claude / GPT",
-                    { Length: > 0 } name => name,
+                    { Length: > 0 } => name,
                     _ => "模型額度"
                 };
                 foreach (var bucket in buckets.EnumerateArray())
@@ -130,7 +132,7 @@ internal static class UsageSources
                     var resetTime = AntigravityProperty(bucket, "reset_time");
                     DateTimeOffset? reset = resetTime.ValueKind == JsonValueKind.String &&
                         resetTime.TryGetDateTimeOffset(out var value) && value > DateTimeOffset.UnixEpoch ? value : null;
-                    limits.Add(new(string.IsNullOrWhiteSpace(label) ? groupName : $"{groupName} · {label}", (1 - remaining) * 100, reset));
+                    limits.Add(new(string.IsNullOrWhiteSpace(label) ? groupName : $"{groupName} · {label}", (1 - remaining) * 100, reset, quotaGroup));
                 }
             }
             return limits.Count > 0 ? new(AntigravityProvider, null, limits, observed, null) :

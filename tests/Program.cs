@@ -10,6 +10,19 @@ try
     var settings = new SourceSettings().WithEnabled(MonitorSource.Claude, false).WithEnabled(MonitorSource.Copilot, false);
     if (!settings.TrySave(settingsFile) || SourceSettings.Load(settingsFile) != settings)
         throw new Exception("A subset of enabled sources must persist.");
+    var fableHidden = settings.WithQuotaVisible(QuotaGroup.ClaudeFable, false);
+    var claudeGptHidden = settings.WithQuotaVisible(QuotaGroup.AntigravityClaudeGpt, false);
+    if (fableHidden.IsQuotaVisible(QuotaGroup.ClaudeFable) ||
+        !fableHidden.IsQuotaVisible(QuotaGroup.AntigravityClaudeGpt) ||
+        claudeGptHidden.IsQuotaVisible(QuotaGroup.AntigravityClaudeGpt) ||
+        !claudeGptHidden.IsQuotaVisible(QuotaGroup.ClaudeFable) ||
+        !claudeGptHidden.IsQuotaVisible(QuotaGroup.Default))
+        throw new Exception("Quota visibility must be independent.");
+    foreach (var preference in new[] { fableHidden, claudeGptHidden })
+    {
+        if (!preference.TrySave(settingsFile) || SourceSettings.Load(settingsFile) != preference)
+            throw new Exception("Quota visibility and source preferences must persist together.");
+    }
     var manualOnly = settings.WithEnabled(MonitorSource.Codex, false);
     if (!manualOnly.AnyEnabled || manualOnly.AnyAutomaticEnabled || !manualOnly.IsEnabled(MonitorSource.Antigravity))
         throw new Exception("Antigravity alone must keep the manual source enabled without activating automatic monitoring.");
@@ -65,6 +78,7 @@ try
           ]},
           {"name":"Claude and GPT models","buckets":[
             {"window":"weekly","remaining_fraction":1},
+            {"window":"5h","remaining_fraction":0.5},
             {"window":"5h","remaining_fraction":1.1},
             {"window":"5h"}
           ]}
@@ -74,8 +88,11 @@ try
     {
         new("Gemini · 本週", 25, DateTimeOffset.Parse("2026-12-08T00:00:00Z")),
         new("Gemini · 5 小時", 100, null),
-        new("Claude / GPT · 本週", 0, null)
+        new("Claude / GPT · 本週", 0, null, QuotaGroup.AntigravityClaudeGpt),
+        new("Claude / GPT · 5 小時", 50, null, QuotaGroup.AntigravityClaudeGpt)
     })) throw new Exception("Antigravity must report valid quota buckets with their own reset times.");
+    if (!antigravity.Limits.Where(limit => claudeGptHidden.IsQuotaVisible(limit.Group)).SequenceEqual(antigravity.Limits.Take(2)))
+        throw new Exception("Hiding Claude / GPT must preserve the Gemini buckets.");
     if (UsageSources.ParseAntigravity("""{"status":"SUCCESS","usage":{"total_tokens":12}}""", quotaTime).Observed is not null ||
         UsageSources.ParseAntigravity("invalid output", quotaTime).Observed is not null)
         throw new Exception("Antigravity must reject model responses and malformed reports.");
@@ -126,15 +143,17 @@ try
     var fableWindows = ClaudeLive.ParseWindows(fableUsage.RootElement);
     if (!fableWindows.SequenceEqual(new Limit[] {
         new("目前時段", 25, null), new("本週", 50, null),
-        new("Fable 本週", 44, new DateTimeOffset(2027, 1, 2, 0, 0, 0, TimeSpan.Zero))
+        new("Fable 本週", 44, new DateTimeOffset(2027, 1, 2, 0, 0, 0, TimeSpan.Zero), QuotaGroup.ClaudeFable)
     })) throw new Exception("Fable should appear once, after the subscription windows, with its own utilization and reset.");
+    if (!fableWindows.Where(limit => fableHidden.IsQuotaVisible(limit.Group)).SequenceEqual(fableWindows.Take(2)))
+        throw new Exception("Hiding Fable must preserve the Claude subscription windows.");
 
     using var unusedFable = System.Text.Json.JsonDocument.Parse("""
         { "five_hour": null, "limits": [
           { "kind": "weekly_scoped", "percent": 0, "scope": { "model": { "display_name": "fable 5.2" } } }
         ] }
         """);
-    if (!ClaudeLive.ParseWindows(unusedFable.RootElement).SequenceEqual(new Limit[] { new("Fable 本週", 0, null) }))
+    if (!ClaudeLive.ParseWindows(unusedFable.RootElement).SequenceEqual(new Limit[] { new("Fable 本週", 0, null, QuotaGroup.ClaudeFable) }))
         throw new Exception("A valid zero-usage Fable window should still appear when there is no session limit.");
     Console.WriteLine("Source settings, Claude, Copilot, and Antigravity checks passed.");
 }

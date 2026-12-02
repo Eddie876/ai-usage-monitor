@@ -169,7 +169,7 @@ internal static class ClaudeLive
                     name?.StartsWith("Fable ", StringComparison.OrdinalIgnoreCase) != true) continue;
 
                 if (ParseWindow(window, "percent", "Fable 本週") is not { } fable) continue;
-                limits.Add(fable);
+                limits.Add(fable with { Group = QuotaGroup.ClaudeFable });
                 break;
             }
         }

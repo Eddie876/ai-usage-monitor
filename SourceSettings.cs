@@ -5,8 +5,10 @@ using System.Text.Json;
 namespace AiUsageWidget;
 
 internal enum MonitorSource { Claude, Codex, Copilot, Antigravity }
+internal enum QuotaGroup { Default, ClaudeFable, AntigravityClaudeGpt }
 
-internal sealed record SourceSettings(bool Claude = true, bool Codex = true, bool Copilot = true, bool Antigravity = true)
+internal sealed record SourceSettings(bool Claude = true, bool Codex = true, bool Copilot = true, bool Antigravity = true,
+    bool ClaudeFable = true, bool AntigravityClaudeGpt = true)
 {
     public bool AnyAutomaticEnabled => Claude || Codex || Copilot;
     public bool AnyEnabled => AnyAutomaticEnabled || Antigravity;
@@ -29,6 +31,20 @@ internal sealed record SourceSettings(bool Claude = true, bool Codex = true, boo
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
 
+    public bool IsQuotaVisible(QuotaGroup group) => group switch
+    {
+        QuotaGroup.ClaudeFable => ClaudeFable,
+        QuotaGroup.AntigravityClaudeGpt => AntigravityClaudeGpt,
+        _ => true
+    };
+
+    public SourceSettings WithQuotaVisible(QuotaGroup group, bool visible) => group switch
+    {
+        QuotaGroup.ClaudeFable => this with { ClaudeFable = visible },
+        QuotaGroup.AntigravityClaudeGpt => this with { AntigravityClaudeGpt = visible },
+        _ => throw new ArgumentOutOfRangeException(nameof(group))
+    };
+
     public static SourceSettings Load(string file)
     {
         try
@@ -37,7 +53,8 @@ internal sealed record SourceSettings(bool Claude = true, bool Codex = true, boo
             var root = document.RootElement;
             if (root.ValueKind == JsonValueKind.Object)
                 return new(ReadEnabled(root, "claude"), ReadEnabled(root, "codex"), ReadEnabled(root, "copilot"),
-                    ReadEnabled(root, "antigravity"));
+                    ReadEnabled(root, "antigravity"), ReadEnabled(root, "claudeFable"),
+                    ReadEnabled(root, "antigravityClaudeGpt"));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
         return new();
@@ -55,7 +72,8 @@ internal sealed record SourceSettings(bool Claude = true, bool Codex = true, boo
             Directory.CreateDirectory(directory);
             File.WriteAllText(temporaryFile, JsonSerializer.Serialize(new
             {
-                claude = Claude, codex = Codex, copilot = Copilot, antigravity = Antigravity
+                claude = Claude, codex = Codex, copilot = Copilot, antigravity = Antigravity,
+                claudeFable = ClaudeFable, antigravityClaudeGpt = AntigravityClaudeGpt
             }));
             File.Move(temporaryFile, file, overwrite: true);
             return true;

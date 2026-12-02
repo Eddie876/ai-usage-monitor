@@ -63,6 +63,18 @@ public partial class MainWindow : Window
             sourceMenu.DropDownItems.Add(item);
         }
         menu.Items.Add(sourceMenu);
+        var quotaMenu = new Forms.ToolStripMenuItem("額度顯示");
+        foreach (var (group, label) in new[]
+        {
+            (QuotaGroup.ClaudeFable, "Claude · Fable"),
+            (QuotaGroup.AntigravityClaudeGpt, "Antigravity · Claude / GPT")
+        })
+        {
+            var item = new Forms.ToolStripMenuItem(label) { Checked = sourceSettings.IsQuotaVisible(group) };
+            item.Click += (_, _) => ToggleQuota(group, item);
+            quotaMenu.DropDownItems.Add(item);
+        }
+        menu.Items.Add(quotaMenu);
         claudeDiagnosticMenuItem = new Forms.ToolStripMenuItem("複製 Claude 連線狀態", null, (_, _) =>
         {
             try { Clipboard.SetText(ClaudeLive.DiagnosticStatus()); }
@@ -95,14 +107,7 @@ public partial class MainWindow : Window
     private async Task ToggleSource(MonitorSource source, Forms.ToolStripMenuItem item)
     {
         var enabled = !sourceSettings.IsEnabled(source);
-        var updated = sourceSettings.WithEnabled(source, enabled);
-        if (!updated.TrySave(sourcesFile))
-        {
-            tray.ShowBalloonTip(4000, "無法儲存監控來源", "請確認設定資料夾可以寫入。", Forms.ToolTipIcon.Warning);
-            return;
-        }
-
-        sourceSettings = updated;
+        if (!SaveSourceSettings(sourceSettings.WithEnabled(source, enabled))) return;
         item.Checked = enabled;
         if (!enabled)
         {
@@ -119,6 +124,27 @@ public partial class MainWindow : Window
         if (enabled && source != MonitorSource.Antigravity) await RefreshSource(source);
     }
 
+    private void ToggleQuota(QuotaGroup group, Forms.ToolStripMenuItem item)
+    {
+        var visible = !sourceSettings.IsQuotaVisible(group);
+        if (!SaveSourceSettings(sourceSettings.WithQuotaVisible(group, visible))) return;
+        item.Checked = visible;
+        UpdateAntigravityDisplayTimer();
+        Render();
+    }
+
+    private bool SaveSourceSettings(SourceSettings updated)
+    {
+        if (!updated.TrySave(sourcesFile))
+        {
+            tray.ShowBalloonTip(4000, "無法儲存設定", "請確認設定資料夾可以寫入。", Forms.ToolTipIcon.Warning);
+            return false;
+        }
+
+        sourceSettings = updated;
+        return true;
+    }
+
     private void UpdateSourceControls()
     {
         RefreshButton.IsEnabled = refreshMenuItem.Enabled = sourceSettings.AnyAutomaticEnabled;
@@ -131,7 +157,7 @@ public partial class MainWindow : Window
 
     private void UpdateAntigravityDisplayTimer() =>
         antigravityDisplayTimer.IsEnabled = loaded && sourceSettings.Antigravity && !sourceSettings.AnyAutomaticEnabled &&
-            antigravity?.Limits.Any(limit => limit.Reset > DateTimeOffset.UtcNow) == true;
+            antigravity?.Limits.Any(limit => sourceSettings.IsQuotaVisible(limit.Group) && limit.Reset > DateTimeOffset.UtcNow) == true;
 
     private Task Refresh()
     {
@@ -270,7 +296,8 @@ public partial class MainWindow : Window
             heading.Children.Add(badge);
         }
         content.Children.Add(heading);
-        foreach (var limit in u.Limits)
+        var visibleLimits = u.Limits.Where(limit => sourceSettings.IsQuotaVisible(limit.Group)).ToArray();
+        foreach (var limit in visibleLimits)
         {
             var row = new StackPanel { Margin = new Thickness(0,0,0,5), Opacity = u.Stale ? .5 : 1 };
             var rowHead = new Grid { Margin = new Thickness(0,0,0,5) };
@@ -294,7 +321,11 @@ public partial class MainWindow : Window
             }
             content.Children.Add(new TextBlock { Text = status, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush(u.Stale ? "#E3A008" : "#9AA3AD") });
         }
-        else if (u.Limits.Count == 0) content.Children.Add(new TextBlock { Text = waiting ? "等待查詢…" : u.Observed is not null ? "沒有額度上限或資料" : "尚未連接", FontSize = 12, Foreground = Brush("#9AA3AD") });
+        else if (visibleLimits.Length == 0)
+        {
+            var status = u.Limits.Count > 0 ? "額度已隱藏" : waiting ? "等待查詢…" : u.Observed is not null ? "沒有額度上限或資料" : "尚未連接";
+            content.Children.Add(new TextBlock { Text = status, FontSize = 12, Foreground = Brush("#9AA3AD") });
+        }
         else if (u.Stale) content.Children.Add(new TextBlock { Text = "資料可能已過期", FontSize = 12, Foreground = Brush("#E3A008") });
         return card;
     }
