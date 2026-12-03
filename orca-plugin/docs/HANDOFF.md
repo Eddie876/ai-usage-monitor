@@ -19,20 +19,20 @@ Worker 已註冊 Claude 歷史額度、Codex、Antigravity 和 Copilot。正式�
 
 | 發行項目 | Tag | GitHub Release 標題 | 下載附件 |
 | --- | --- | --- | --- |
-| 桌面版 0.1.4 | `v0.1.4` | `Windows Desktop 0.1.4` | `AI-Usage-Monitor-v0.1.4-win-x64.zip`、`ai-usage-widget-copilot-bridge.vsix` |
-| Orca 外掛 0.1.3 | `orca-v0.1.3` | `Orca Plugin 0.1.3` | `ai-usage-monitor-orca-0.1.3-win-x64.zip` |
+| 桌面版 0.1.4 | `v0.1.4` | [Windows Desktop 0.1.4](https://github.com/Eddie876/ai-usage-monitor/releases/tag/v0.1.4) | `AI-Usage-Monitor-v0.1.4-win-x64.zip`、`ai-usage-widget-copilot-bridge.vsix` |
+| Orca 外掛 0.1.3 | `orca-v0.1.3` | [Orca Plugin 0.1.3](https://github.com/Eddie876/ai-usage-monitor/releases/tag/orca-v0.1.3) | `ai-usage-monitor-orca-0.1.3-win-x64.zip` |
 
-現有桌面版 Release 的標題為 `v0.1.4`。後續整理 GitHub Releases 時可改用表列標題，桌面版繼續作為 `Latest`。Orca 的本機 annotated tag `orca-v0.1.3` 指向已驗收的 `e0f3c4f`，目前待推送與發布。
+桌面版 Release 已改用表列標題，仍是 GitHub 的 `Latest`。Orca 0.1.3 已正式發布，遠端 annotated tag `orca-v0.1.3` 指向已驗收的 `e0f3c4f`。GitHub 上的 Orca ZIP 與驗收套件 SHA-256 一致。 [桌面版最新版](https://github.com/Eddie876/ai-usage-monitor/releases/latest)
 
 1. 核對 `orca-plugin.json`、`package.json`、`package-lock.json` 的根版號、tag 後綴和 ZIP 檔名一致。封裝腳本從 manifest 取得 ZIP 版號。
-2. 發布 Orca 0.1.3 時，選用 `orca-v0.1.3`，附上已驗收的 Windows x64 ZIP 與下節 SHA-256。發行說明列出已驗證的 Orca Desktop 1.4.287，以及啟用 GitHub Copilot 所需的 Bridge。
+2. 發布 Orca 新版時，選用對應的 `orca-v<版本>`，附上已驗收的 Windows x64 ZIP 與 SHA-256。發行說明列出已驗證的 Orca Desktop 版本，以及啟用 GitHub Copilot 所需的 Bridge。
 3. 發布 Orca Release 時將 `make_latest` 設為 `false`，保留桌面版的下載入口。 [GitHub Releases 設定](https://docs.github.com/en/rest/releases/releases#create-a-release)
 
 ## Phase 7 ZIP 封裝與解壓重裝
 
 ### 0.1.3 Windows x64 交付
 
-ZIP 大小為 127,447 位元組，SHA-256 為 `12bb148570cbab3350e4faaaa2e769913642a80a4fd51024ccda0076a7d2bcc6`。從 `orca-plugin/` 執行 `npm run package` 可產生同名 ZIP。 [0.1.3 ZIP](../dist/ai-usage-monitor-orca-0.1.3-win-x64.zip) · [安裝說明](../INSTALL.md)
+ZIP 大小為 127,447 位元組，SHA-256 為 `12bb148570cbab3350e4faaaa2e769913642a80a4fd51024ccda0076a7d2bcc6`。從 `orca-plugin/` 執行 `npm run package` 可產生同名 ZIP。 [下載 0.1.3 ZIP](https://github.com/Eddie876/ai-usage-monitor/releases/download/orca-v0.1.3/ai-usage-monitor-orca-0.1.3-win-x64.zip) · [安裝說明](../INSTALL.md)
 
 - ZIP 的 28 個檔案解壓後，逐一與原始碼、Windows x64 建置產物及本機 Orca 正式安裝檔案比對 SHA-256，全部一致。封裝含三種實心進度條的填色素材。
 - 在 Orca Desktop 1.4.287 對全新解壓目錄執行 `orca plugin validate` 和 `orca plugin check`，manifest 與淺色、深色、手動更新、停用來源四個面板情境均通過。Orca SDK 與基準測試共 42 項通過。
