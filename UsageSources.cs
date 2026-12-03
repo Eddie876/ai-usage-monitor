@@ -101,7 +101,12 @@ internal static class UsageSources
                 return Missing(AntigravityProvider, "Antigravity CLI 未回傳可讀取的額度。");
 
             var limits = new List<Limit>();
-            foreach (var group in groups.EnumerateArray())
+            foreach (var group in groups.EnumerateArray().OrderBy(group => AntigravityText(group, "name") switch
+            {
+                "Gemini Models" => 0,
+                "Claude and GPT models" => 1,
+                _ => 2
+            }))
             {
                 var buckets = AntigravityProperty(group, "buckets");
                 if (buckets.ValueKind != JsonValueKind.Array) continue;
@@ -110,10 +115,11 @@ internal static class UsageSources
                 var groupName = name switch
                 {
                     "Gemini Models" => "Gemini",
-                    "Claude and GPT models" => "Claude / GPT",
+                    "Claude and GPT models" => "Claude",
                     { Length: > 0 } => name,
                     _ => "模型額度"
                 };
+                var groupLimits = new List<(int Order, Limit Limit)>();
                 foreach (var bucket in buckets.EnumerateArray())
                 {
                     var fraction = AntigravityProperty(bucket, "remaining_fraction");
@@ -123,17 +129,19 @@ internal static class UsageSources
                         !double.IsFinite(remaining) || remaining < 0 || remaining > 1)
                         continue;
 
-                    var label = AntigravityText(bucket, "window") switch
+                    var bucketName = AntigravityText(bucket, "name");
+                    var (order, label) = AntigravityText(bucket, "window") switch
                     {
-                        "weekly" => "本週",
-                        "five-hour" or "five_hour" or "5h" => "5 小時",
-                        _ => AntigravityText(bucket, "name")
+                        "five-hour" or "five_hour" or "5h" => (0, $"目前時段 {groupName}"),
+                        "weekly" => (1, $"本週 {groupName}"),
+                        _ => (2, string.IsNullOrWhiteSpace(bucketName) ? groupName : $"{groupName} · {bucketName}")
                     };
                     var resetTime = AntigravityProperty(bucket, "reset_time");
                     DateTimeOffset? reset = resetTime.ValueKind == JsonValueKind.String &&
                         resetTime.TryGetDateTimeOffset(out var value) && value > DateTimeOffset.UnixEpoch ? value : null;
-                    limits.Add(new(string.IsNullOrWhiteSpace(label) ? groupName : $"{groupName} · {label}", (1 - remaining) * 100, reset, quotaGroup));
+                    groupLimits.Add((order, new(label, (1 - remaining) * 100, reset, quotaGroup)));
                 }
+                limits.AddRange(groupLimits.OrderBy(entry => entry.Order).Select(entry => entry.Limit));
             }
             return limits.Count > 0 ? new(AntigravityProvider, null, limits, observed, null) :
                 Missing(AntigravityProvider, "Antigravity 未提供可顯示的訂閱額度。");

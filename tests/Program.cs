@@ -71,27 +71,28 @@ try
     var quotaTime = DateTimeOffset.Parse("2026-12-02T00:00:00Z");
     var antigravity = UsageSources.ParseAntigravity("""
         {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
-          {"name":"Gemini Models","buckets":[
-            {"window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-08T00:00:00Z"},
-            {"window":"5h","remaining_fraction":0,"reset_time":"1970-01-01T00:00:00Z"},
-            {"window":"weekly","remaining_fraction":1,"disabled":true}
-          ]},
           {"name":"Claude and GPT models","buckets":[
             {"window":"weekly","remaining_fraction":1},
             {"window":"5h","remaining_fraction":0.5},
             {"window":"5h","remaining_fraction":1.1},
             {"window":"5h"}
+          ]},
+          {"name":"Gemini Models","buckets":[
+            {"window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-08T00:00:00Z"},
+            {"window":"5h","remaining_fraction":0,"reset_time":"1970-01-01T00:00:00Z"},
+            {"window":"weekly","remaining_fraction":1,"disabled":true}
           ]}
         ]}}}
         """, quotaTime);
     if (antigravity.Observed != quotaTime || !antigravity.Limits.SequenceEqual(new Limit[]
     {
-        new("Gemini · 本週", 25, DateTimeOffset.Parse("2026-12-08T00:00:00Z")),
-        new("Gemini · 5 小時", 100, null),
-        new("Claude / GPT · 本週", 0, null, QuotaGroup.AntigravityClaudeGpt),
-        new("Claude / GPT · 5 小時", 50, null, QuotaGroup.AntigravityClaudeGpt)
-    })) throw new Exception("Antigravity must report valid quota buckets with their own reset times.");
-    if (!antigravity.Limits.Where(limit => claudeGptHidden.IsQuotaVisible(limit.Group)).SequenceEqual(antigravity.Limits.Take(2)))
+        new("目前時段 Gemini", 100, null),
+        new("本週 Gemini", 25, DateTimeOffset.Parse("2026-12-08T00:00:00Z")),
+        new("目前時段 Claude", 50, null, QuotaGroup.AntigravityClaudeGpt),
+        new("本週 Claude", 0, null, QuotaGroup.AntigravityClaudeGpt)
+    })) throw new Exception("Antigravity must group quotas by model, with the current quota first and each reset time preserved.");
+    if (!antigravity.Limits.Where(limit => claudeGptHidden.IsQuotaVisible(limit.Group))
+        .Select(limit => limit.Label).SequenceEqual(new[] { "目前時段 Gemini", "本週 Gemini" }))
         throw new Exception("Hiding Claude / GPT must preserve the Gemini buckets.");
     if (UsageSources.ParseAntigravity("""{"status":"SUCCESS","usage":{"total_tokens":12}}""", quotaTime).Observed is not null ||
         UsageSources.ParseAntigravity("invalid output", quotaTime).Observed is not null)

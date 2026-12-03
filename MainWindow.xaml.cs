@@ -89,7 +89,7 @@ public partial class MainWindow : Window
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ToggleWindow(); };
         timer.Tick += async (_, _) => await Refresh();
-        antigravityDisplayTimer.Tick += (_, _) => { Render(); UpdateAntigravityDisplayTimer(); };
+        antigravityDisplayTimer.Tick += (_, _) => Render();
         UpdateSourceControls();
         Render();
     }
@@ -129,7 +129,6 @@ public partial class MainWindow : Window
         var visible = !sourceSettings.IsQuotaVisible(group);
         if (!SaveSourceSettings(sourceSettings.WithQuotaVisible(group, visible))) return;
         item.Checked = visible;
-        UpdateAntigravityDisplayTimer();
         Render();
     }
 
@@ -157,7 +156,7 @@ public partial class MainWindow : Window
 
     private void UpdateAntigravityDisplayTimer() =>
         antigravityDisplayTimer.IsEnabled = loaded && sourceSettings.Antigravity && !sourceSettings.AnyAutomaticEnabled &&
-            antigravity?.Limits.Any(limit => sourceSettings.IsQuotaVisible(limit.Group) && limit.Reset > DateTimeOffset.UtcNow) == true;
+            antigravity?.Observed is not null;
 
     private Task Refresh()
     {
@@ -278,7 +277,13 @@ public partial class MainWindow : Window
             var refresh = new Button
             {
                 Content = "↻", FontSize = 16, Width = 26, Height = 22,
-                ToolTip = "更新 Antigravity 額度", IsEnabled = antigravityQuery is null,
+                ToolTip = new ToolTip
+                {
+                    Content = new TextBlock { Text = "更新 Antigravity 額度", Foreground = (Brush)FindResource("TextBrush") },
+                    Background = (Brush)FindResource("CardBrush"),
+                    BorderBrush = (Brush)FindResource("MutedBrush")
+                },
+                IsEnabled = antigravityQuery is null,
                 Style = (Style)FindResource("IconButton")
             };
             System.Windows.Automation.AutomationProperties.SetName(refresh, "更新 Antigravity 額度");
@@ -314,12 +319,19 @@ public partial class MainWindow : Window
         if (isAntigravity)
         {
             var status = antigravityQuery is not null ? "查詢中…" : u.Note;
+            var foreground = Brush(u.Stale ? "#E3A008" : "#9AA3AD");
+            if (status is not null)
+                content.Children.Add(new TextBlock { Text = status, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = foreground });
             if (u.Observed is { } observed)
             {
-                var updated = $"上次更新 {observed.ToLocalTime():M/d HH:mm}";
-                status = status is null ? updated : $"{status}\n{updated}";
+                content.Children.Add(new TextBlock
+                {
+                    Text = $"上次更新 {ElapsedText(DateTimeOffset.UtcNow - observed)}",
+                    TextAlignment = TextAlignment.Right,
+                    FontSize = 12,
+                    Foreground = foreground
+                });
             }
-            content.Children.Add(new TextBlock { Text = status, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush(u.Stale ? "#E3A008" : "#9AA3AD") });
         }
         else if (visibleLimits.Length == 0)
         {
@@ -364,6 +376,14 @@ public partial class MainWindow : Window
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr handle);
+    private static string ElapsedText(TimeSpan elapsed)
+    {
+        if (elapsed.TotalMinutes < 1) return "剛剛";
+        if (elapsed.Days > 0) return $"{elapsed.Days} 天前";
+        if (elapsed.Hours > 0) return $"{elapsed.Hours} 小時前";
+        return $"{elapsed.Minutes} 分鐘前";
+    }
+
     private static string ResetText(DateTimeOffset? date)
     {
         if (date is null) return "重置時間未知";
@@ -395,8 +415,23 @@ public partial class MainWindow : Window
             WindowPosition? position = File.Exists(positionFile) ? JsonSerializer.Deserialize<WindowPosition>(File.ReadAllText(positionFile)) : null;
             // WPF positions are device-independent; use the primary working area for the default and fallback.
             var area = SystemParameters.WorkArea;
-            if (position is not null && double.IsFinite(position.Left) && double.IsFinite(position.Top) && Forms.Screen.AllScreens.Any(s => { var scale = VisualTreeHelper.GetDpi(this); var x = position.Left * scale.DpiScaleX; var y = position.Top * scale.DpiScaleY; return x >= s.WorkingArea.Left - 100 && x < s.WorkingArea.Right - 30 && y >= s.WorkingArea.Top && y < s.WorkingArea.Bottom - 30; })) { Left = position.Left; Top = position.Top; }
-            else { Left = Math.Max(area.Left, area.Right - Width - 16); Top = area.Top + 16; }
+            if (position is not null && double.IsFinite(position.Left) && double.IsFinite(position.Top))
+            {
+                var scale = VisualTreeHelper.GetDpi(this);
+                var x = position.Left * scale.DpiScaleX;
+                var y = position.Top * scale.DpiScaleY;
+                var screen = Forms.Screen.AllScreens.FirstOrDefault(s =>
+                    x >= s.WorkingArea.Left - 100 && x < s.WorkingArea.Right - 30 &&
+                    y >= s.WorkingArea.Top && y < s.WorkingArea.Bottom - 30);
+                if (screen is not null)
+                {
+                    Left = Math.Min(position.Left, screen.WorkingArea.Right / scale.DpiScaleX - Width);
+                    Top = position.Top;
+                    return;
+                }
+            }
+            Left = Math.Max(area.Left, area.Right - Width - 16);
+            Top = area.Top + 16;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { var area = SystemParameters.WorkArea; Left = area.Right - Width - 16; Top = area.Top + 16; }
     }
