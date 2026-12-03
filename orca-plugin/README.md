@@ -4,7 +4,9 @@
 
 ## 由 ZIP 安裝
 
-將 Windows x64 Local Plugin ZIP 解壓後，在 Orca 的 **Settings → Plugins → Development folders** 加入含 `orca-plugin.json` 的資料夾。完整流程與除錯見 [安裝說明](INSTALL.md)。
+在 GitHub Releases 選擇標題為 `Orca Plugin <版本>` 的發行，下載 `ai-usage-monitor-orca-<版本>-win-x64.zip`，或依下方指令自行封裝。 [Releases](https://github.com/Eddie876/ai-usage-monitor/releases)
+
+將 ZIP 解壓後，在 Orca 的 **Settings → Plugins → Development folders** 加入含 `orca-plugin.json` 的資料夾。 [安裝與除錯](INSTALL.md)
 
 ## 從原始碼建置
 

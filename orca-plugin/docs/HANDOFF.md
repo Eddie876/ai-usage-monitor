@@ -8,10 +8,25 @@ Worker 已註冊 Claude 歷史額度、Codex、Antigravity 和 Copilot。正式�
 
 | 基準 | 版本 |
 | --- | --- |
-| AI Usage Monitor | `1806a02716013d157e8275755f759ea852e166c5` |
+| WPF 0.1.4 基準 | `1806a02716013d157e8275755f759ea852e166c5`（`v0.1.4`） |
 | Orca 上游 | `v1.4.287`，`2b532cbb78828706c43415fb5052adddca152c19`。 [發行版](https://github.com/stablyai/orca/releases/tag/v1.4.287) · [Commit](https://github.com/stablyai/orca/commit/2b532cbb78828706c43415fb5052adddca152c19) |
 | 本機驗證工具 | Windows x64，.NET SDK `10.0.404`，Node.js `v24.14.0`，Visual Studio 18 Community 的 x64 工具鏈 |
 | 實機 Orca Worker | Orca Desktop `1.4.287`，Worker 回報 Node `24.22.3`、`win32/x64` |
+
+## 發行交接
+
+桌面版使用 `v<版本>`，Orca 外掛使用 `orca-v<版本>`，Bridge 獨立發行時使用 `bridge-v<版本>`。各項目依自己的交付變更升版。 [版號規則](../../README.md#發行與版號)
+
+| 發行項目 | Tag | GitHub Release 標題 | 下載附件 |
+| --- | --- | --- | --- |
+| 桌面版 0.1.4 | `v0.1.4` | `Windows Desktop 0.1.4` | `AI-Usage-Monitor-v0.1.4-win-x64.zip`、`ai-usage-widget-copilot-bridge.vsix` |
+| Orca 外掛 0.1.3 | `orca-v0.1.3` | `Orca Plugin 0.1.3` | `ai-usage-monitor-orca-0.1.3-win-x64.zip` |
+
+現有桌面版 Release 的標題為 `v0.1.4`。後續整理 GitHub Releases 時可改用表列標題，桌面版繼續作為 `Latest`。Orca 的本機 annotated tag `orca-v0.1.3` 指向已驗收的 `e0f3c4f`，目前待推送與發布。
+
+1. 核對 `orca-plugin.json`、`package.json`、`package-lock.json` 的根版號、tag 後綴和 ZIP 檔名一致。封裝腳本從 manifest 取得 ZIP 版號。
+2. 發布 Orca 0.1.3 時，選用 `orca-v0.1.3`，附上已驗收的 Windows x64 ZIP 與下節 SHA-256。發行說明列出已驗證的 Orca Desktop 1.4.287，以及啟用 GitHub Copilot 所需的 Bridge。
+3. 發布 Orca Release 時將 `make_latest` 設為 `false`，保留桌面版的下載入口。 [GitHub Releases 設定](https://docs.github.com/en/rest/releases/releases#create-a-release)
 
 ## Phase 7 ZIP 封裝與解壓重裝
 
