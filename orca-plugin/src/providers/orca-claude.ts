@@ -47,7 +47,9 @@ export function parseOrcaClaude(text: string, now: number): Reading {
   const metadata = asRecord(claude.usageMetadata)
   const readingScope = accountScope(metadata?.readingAccount)
   const attemptedScope = accountScope(metadata?.attemptedAccount)
-  if ((claude.status !== 'ok' && claude.status !== 'fetching') || claude.error != null) {
+  // Orca keeps the last good windows while rate-limited; showing them beats falling back to older Desktop history.
+  const rateLimited = metadata?.failureKind === 'rate-limited'
+  if (!rateLimited && ((claude.status !== 'ok' && claude.status !== 'fetching') || claude.error != null)) {
     return { scope: attemptedScope ?? readingScope, failure: claudeFailure(claude.status, metadata?.failureKind) }
   }
   const scope = readingScope ?? attemptedScope
@@ -66,7 +68,7 @@ export function parseOrcaClaude(text: string, now: number): Reading {
       resetAt: isTimestamp(window.resetsAt) ? window.resetsAt : null,
     })
   }
-  if (!windows.length) return { scope, failure: claude.status === 'fetching' ? 'unavailable' : 'invalid-response' }
+  if (!windows.length) return { scope, failure: rateLimited ? 'rate-limited' : claude.status === 'fetching' ? 'unavailable' : 'invalid-response' }
   const observedAt = claude.updatedAt
   if (!isTimestamp(observedAt) || observedAt > now + 60_000) return { scope, failure: 'invalid-response' }
   return {

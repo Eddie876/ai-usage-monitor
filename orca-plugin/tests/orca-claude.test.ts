@@ -76,7 +76,12 @@ test('prefers Orca, falls back for missing login, and clears readings on a known
   reply = payload({ ...missingLogin, usageMetadata: { failureKind: 'missing-credentials', attemptedAccount: account('new-account') } })
   await assert.rejects(provider.fetchUsage(signal), { code: 'identity-changed' })
   assert.equal(calls, 1)
-  reply = payload({ ...initial, error: 'raw private details', usageMetadata: { failureKind: 'rate-limited' } })
+  const limited = { ...initial, status: 'error', error: 'raw private details', usageMetadata: { failureKind: 'rate-limited' } }
+  reply = payload(limited)
+  const kept = await provider.fetchUsage(signal)
+  assert.equal(kept.source, 'orca')
+  assert.deepEqual(kept.windows.map((item) => item.kind === 'metered' ? item.usedPercent : null), [0, 71.5, 20])
+  reply = payload({ ...limited, session: null, weekly: null, fableWeekly: null })
   await assert.rejects(provider.fetchUsage(signal), { code: 'rate-limited', message: 'rate-limited' })
   assert.equal(calls, 1)
 })
