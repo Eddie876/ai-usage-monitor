@@ -2,7 +2,7 @@
 
 ## 目前狀態
 
-Phase 0–7 已完成。安全、Windows 相容性、長時間運行、WPF／Bridge 0.1.1／Orca 並行回歸與 Local Plugin ZIP 解壓重裝均已通過。最新交付為 AI Usage Monitor 0.1.3 Windows x64 ZIP，套件識別為 `local.ai-usage-monitor`。
+Phase 0–7 已完成。安全、Windows 相容性、長時間運行、WPF／Bridge 0.1.1／Orca 並行回歸與 Local Plugin ZIP 解壓重裝均已通過。最新交付為 AI Usage Monitor 0.1.4 Windows x64 ZIP，套件識別為 `local.ai-usage-monitor`。
 
 Worker 已註冊 Claude 歷史額度、Codex、Antigravity 和 Copilot。正式側欄顯示剩餘額度、重置倒數、來源狀態及最後更新時間，也提供監控設定。Phase 1 的合成程序診斷仍可用開發指令執行。
 
@@ -21,6 +21,7 @@ Worker 已註冊 Claude 歷史額度、Codex、Antigravity 和 Copilot。正式�
 | --- | --- | --- | --- |
 | 桌面版 0.1.4 | `v0.1.4` | [Windows Desktop 0.1.4](https://github.com/Eddie876/ai-usage-monitor/releases/tag/v0.1.4) | `AI-Usage-Monitor-v0.1.4-win-x64.zip`、`ai-usage-widget-copilot-bridge.vsix` |
 | Orca 外掛 0.1.3 | `orca-v0.1.3` | [Orca Plugin 0.1.3](https://github.com/Eddie876/ai-usage-monitor/releases/tag/orca-v0.1.3) | `ai-usage-monitor-orca-0.1.3-win-x64.zip` |
+| Orca 外掛 0.1.4 | `orca-v0.1.4` | [Orca Plugin 0.1.4](https://github.com/Eddie876/ai-usage-monitor/releases/tag/orca-v0.1.4) | `ai-usage-monitor-orca-0.1.4-win-x64.zip` |
 
 桌面版 Release 已改用表列標題，仍是 GitHub 的 `Latest`。Orca 0.1.3 已正式發布，遠端 annotated tag `orca-v0.1.3` 指向已驗收的 `e0f3c4f`。GitHub 上的 Orca ZIP 與驗收套件 SHA-256 一致。 [桌面版最新版](https://github.com/Eddie876/ai-usage-monitor/releases/latest)
 
@@ -29,6 +30,15 @@ Worker 已註冊 Claude 歷史額度、Codex、Antigravity 和 Copilot。正式�
 3. 發布 Orca Release 時將 `make_latest` 設為 `false`，保留桌面版的下載入口。 [GitHub Releases 設定](https://docs.github.com/en/rest/releases/releases#create-a-release)
 
 ## Phase 7 ZIP 封裝與解壓重裝
+
+### 0.1.4 Windows x64 交付
+
+Orca 回報 Claude 被限流時，若仍附最後一次取得的額度，側欄改用該額度與重置時間，不再退回較舊的 Claude Desktop 紀錄。沒有額度時仍顯示限流提示。
+
+ZIP 大小為 127,730 位元組，SHA-256 為 `56fb38cc0caeeb98e5304ac8fe89d8484af0c68205aa6bd62df321877f87b488`。 [下載 0.1.4 ZIP](https://github.com/Eddie876/ai-usage-monitor/releases/download/orca-v0.1.4/ai-usage-monitor-orca-0.1.4-win-x64.zip)
+
+- `native/process-runner.cpp` 自 0.1.3 未變更，`process-runner.exe` 沿用 0.1.3 已驗收的建置產物（SHA-256 前綴 `aeb964bcb2ebe7d6`）。封裝檔案清單與 `scripts/build.mjs` 相同，共 28 個檔案。
+- 新解壓目錄在 Orca Desktop 執行 `orca plugin validate` 和 `orca plugin check` 均通過。`orca-claude` 測試與 typecheck 通過。
 
 ### 0.1.3 Windows x64 交付
 
